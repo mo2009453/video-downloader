@@ -109,32 +109,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- الإعدادات ----------
+    // ملاحظة: @JvmName عشان ما يحصلش تعارض مع دوال set التلقائية للمتغيرات
 
+    @JvmName("applyFormat")
     fun setFormat(f: Fmt) {
         format = f
         prefs.edit().putString("format", f.name).apply()
     }
 
+    @JvmName("applyHeight")
     fun setHeight(h: Int) {
         height = h
         prefs.edit().putInt("height", h).apply()
     }
 
+    @JvmName("applyKbps")
     fun setKbps(k: Int) {
         kbps = k
         prefs.edit().putInt("kbps", k).apply()
     }
 
+    @JvmName("applyEmbed")
     fun setEmbed(v: Boolean) {
         embed = v
         prefs.edit().putBoolean("embed", v).apply()
     }
 
+    @JvmName("applyAutoUpdate")
     fun setAutoUpdate(v: Boolean) {
         autoUpdate = v
         prefs.edit().putBoolean("auto", v).apply()
     }
 
+    @JvmName("applyNightly")
     fun setNightly(v: Boolean) {
         nightly = v
         prefs.edit().putBoolean("nightly", v).apply()
