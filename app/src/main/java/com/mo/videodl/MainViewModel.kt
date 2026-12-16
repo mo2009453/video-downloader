@@ -67,7 +67,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 status = "جاري جلب معلومات الفيديو..."
                 try {
                     title = YoutubeDL.getInstance().getInfo(link).title ?: ""
-                } catch (_: Exception) {
+                } catch (infoError: Exception) {
                     // لو فشل جلب المعلومات هنكمل ونشوف التحميل نفسه
                 }
 
@@ -120,7 +120,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cancelled = true
         try {
             YoutubeDL.getInstance().destroyProcessById(processId)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
     }
 
@@ -159,7 +160,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("معرفتش أنشئ الملف في التنزيلات")
-        val stream = resolver.openOutputStream(uri) ?: throw IOException("معرفتش أفتح الملف للكتابة")
+        val stream = resolver.openOutputStream(uri)
+            ?: throw IOException("معرفتش أفتح الملف للكتابة")
         stream.use { out -> f.inputStream().use { it.copyTo(out) } }
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
