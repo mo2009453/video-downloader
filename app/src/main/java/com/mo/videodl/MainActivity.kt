@@ -18,6 +18,16 @@ class MainActivity : ComponentActivity() {
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val cookiesPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) vm.importCookies(uri)
+        }
+
+    private val folderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) vm.setTree(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleShare(intent)
@@ -27,7 +37,13 @@ class MainActivity : ComponentActivity() {
         ) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        setContent { AppRoot(vm) }
+        setContent {
+            AppRoot(
+                vm = vm,
+                onPickCookies = { cookiesPicker.launch(arrayOf("*/*")) },
+                onPickFolder = { folderPicker.launch(null) }
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

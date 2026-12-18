@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 @Composable
@@ -85,19 +90,35 @@ fun AppTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun AppRoot(vm: MainViewModel) {
+fun AppRoot(vm: MainViewModel, onPickCookies: () -> Unit, onPickFolder: () -> Unit) {
     AppTheme {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             var tab by rememberSaveable { mutableIntStateOf(0) }
+            var resumeTick by remember { mutableIntStateOf(0) }
             val view = LocalView.current
+            val clipboard = LocalClipboardManager.current
+            val owner = LocalLifecycleOwner.current
+
             DisposableEffect(vm.busy) {
                 view.keepScreenOn = vm.busy
                 onDispose { }
+            }
+            DisposableEffect(owner) {
+                val obs = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+                }
+                owner.lifecycle.addObserver(obs)
+                onDispose { owner.lifecycle.removeObserver(obs) }
+            }
+            LaunchedEffect(resumeTick) {
+                delay(600)
+                vm.checkClipboard(clipboard.getText()?.text)
             }
             LaunchedEffect(vm.url, vm.ready) {
                 delay(700)
                 vm.loadPreview()
             }
+
             Scaffold(
                 bottomBar = {
                     NavigationBar {
@@ -126,13 +147,15 @@ fun AppRoot(vm: MainViewModel) {
                     when (tab) {
                         0 -> HomeScreen(vm)
                         1 -> HistoryScreen(vm)
-                        else -> SettingsScreen(vm)
+                        else -> SettingsScreen(vm, onPickCookies, onPickFolder)
                     }
                 }
             }
         }
     }
 }
+
+// ================= مكونات مساعدة =================
 
 @Composable
 fun SectionTitle(text: String) {
@@ -163,7 +186,28 @@ fun SwitchRow(
 }
 
 @Composable
+fun ChipsRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        content = content
+    )
+}
+
+@Composable
+fun Hint(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+// ================= الشاشة الرئيسية =================
+
+@Composable
 fun HomeScreen(vm: MainViewModel) {
+    val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     Column(
         modifier = Modifier
@@ -192,10 +236,56 @@ fun HomeScreen(vm: MainViewModel) {
                     color = MaterialTheme.colorScheme.onPrimary
                 )
                 Text(
-                    "يوتيوب وآلاف المواقع التانية • MP4 / MP3 / M4A",
+                    "يوتيوب وآلاف المواقع التانية • فيديو وصوت وترجمة",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                 )
+            }
+        }
+
+        // نسخة جديدة من التطبيق
+        if (vm.updateUrl.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(vm.updateStatus, fontWeight = FontWeight.SemiBold)
+                    Button(onClick = { openUrl(ctx, vm.updateUrl) }) { Text("تحميل التحديث") }
+                }
+            }
+        }
+
+        // تحميلات ما كملتش
+        if (vm.pending.isNotEmpty() && !vm.busy) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("فيه ${vm.pending.size} تحميل ما كملش", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.resumePending() }, enabled = vm.ready) { Text("استكمال") }
+                        TextButton(onClick = { vm.dismissPending() }) { Text("تجاهل") }
+                    }
+                }
+            }
+        }
+
+        // اقتراح لينك من الحافظة
+        if (vm.clipSuggestion.isNotEmpty() && vm.url.isBlank() && !vm.busy) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("لقيت لينك في الحافظة", fontWeight = FontWeight.SemiBold)
+                    Text(vm.clipSuggestion, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.acceptClip() }) { Text("استخدمه") }
+                        TextButton(onClick = { vm.dismissClip() }) { Text("تجاهل") }
+                    }
+                }
             }
         }
 
@@ -219,11 +309,7 @@ fun HomeScreen(vm: MainViewModel) {
                     ) { Text("لصق") }
                     OutlinedButton(onClick = { vm.url = "" }, enabled = !vm.busy) { Text("مسح") }
                 }
-                Text(
-                    "تقدر تحط أكتر من لينك، كل لينك في سطر.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Hint("تقدر تحط أكتر من لينك، كل لينك في سطر.")
             }
         }
 
@@ -270,87 +356,14 @@ fun HomeScreen(vm: MainViewModel) {
                             fontWeight = FontWeight.SemiBold
                         )
                         if (vm.previewMeta.isNotEmpty()) {
-                            Text(
-                                vm.previewMeta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Hint(vm.previewMeta)
                         }
                     }
                 }
             }
         }
 
-        // الصيغة والجودة
-        Card(shape = RoundedCornerShape(20.dp)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionTitle("الصيغة")
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Fmt.values().forEach { f ->
-                        FilterChip(
-                            selected = vm.format == f,
-                            onClick = { vm.setFormat(f) },
-                            enabled = !vm.busy,
-                            label = { Text(f.label) }
-                        )
-                    }
-                }
-
-                if (vm.format == Fmt.MP4) {
-                    SectionTitle("الجودة")
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            360 to "360p",
-                            480 to "480p",
-                            720 to "720p",
-                            1080 to "1080p",
-                            4320 to "الأعلى"
-                        ).forEach { (h, label) ->
-                            FilterChip(
-                                selected = vm.height == h,
-                                onClick = { vm.setHeight(h) },
-                                enabled = !vm.busy,
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                } else if (vm.format == Fmt.MP3) {
-                    SectionTitle("جودة الصوت")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(128, 192, 320).forEach { k ->
-                            FilterChip(
-                                selected = vm.kbps == k,
-                                onClick = { vm.setKbps(k) },
-                                enabled = !vm.busy,
-                                label = { Text("$k kbps") }
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-                SwitchRow(
-                    title = "قائمة تشغيل كاملة",
-                    sub = "لو اللينك لقائمة، بيحمّل أول 100 فيديو",
-                    checked = vm.playlist,
-                    enabled = !vm.busy
-                ) { vm.playlist = it }
-                if (vm.format.isAudio) {
-                    SwitchRow(
-                        title = "تضمين الغلاف والبيانات",
-                        sub = "صورة الفيديو واسم القناة جوه الملف الصوتي",
-                        checked = vm.embed,
-                        enabled = !vm.busy
-                    ) { vm.setEmbed(it) }
-                }
-            }
-        }
+        OptionsCard(vm)
 
         Button(
             onClick = { vm.download() },
@@ -381,6 +394,12 @@ fun HomeScreen(vm: MainViewModel) {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${(vm.progress * 100).toInt()}%", fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(12.dp))
+                        if (vm.speedText.isNotEmpty()) Text(vm.speedText)
+                        if (vm.etaText.isNotEmpty()) {
+                            Spacer(Modifier.width(12.dp))
+                            Text("متبقي " + vm.etaText)
+                        }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { vm.cancel() }) { Text("إلغاء") }
                     }
@@ -389,6 +408,168 @@ fun HomeScreen(vm: MainViewModel) {
         }
     }
 }
+
+@Composable
+fun QChip(vm: MainViewModel, h: Int, label: String) {
+    FilterChip(
+        selected = vm.height == h,
+        onClick = { vm.pickHeight(h) },
+        enabled = !vm.busy,
+        label = { Text(label) }
+    )
+}
+
+@Composable
+fun OptionsCard(vm: MainViewModel) {
+    Card(shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionTitle("الصيغة")
+            ChipsRow {
+                Fmt.values().forEach { f ->
+                    FilterChip(
+                        selected = vm.format == f,
+                        onClick = { vm.pickFormat(f) },
+                        enabled = !vm.busy,
+                        label = { Text(f.label) }
+                    )
+                }
+            }
+
+            if (vm.format == Fmt.MP4) {
+                SectionTitle("الجودة")
+                ChipsRow {
+                    if (vm.qualities.isEmpty()) {
+                        QChip(vm, 360, "360p")
+                        QChip(vm, 480, "480p")
+                        QChip(vm, 720, "720p")
+                        QChip(vm, 1080, "1080p")
+                    } else {
+                        vm.qualities.forEach { q -> QChip(vm, q.height, q.label) }
+                    }
+                    QChip(vm, 4320, "الأعلى")
+                }
+                if (vm.qualities.isNotEmpty()) Hint("الحجم تقريبي (فيديو + صوت)")
+            } else if (vm.format == Fmt.MP3) {
+                SectionTitle("جودة الصوت")
+                ChipsRow {
+                    listOf(128, 192, 320).forEach { k ->
+                        FilterChip(
+                            selected = vm.kbps == k,
+                            onClick = { vm.pickKbps(k) },
+                            enabled = !vm.busy,
+                            label = { Text("$k kbps") }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // الترجمة
+            if (vm.format != Fmt.SUBS) {
+                SwitchRow(
+                    title = "تحميل الترجمة",
+                    sub = "لو الفيديو فيه ترجمة أو ترجمة تلقائية",
+                    checked = vm.subs,
+                    enabled = !vm.busy
+                ) {
+                    vm.subs = it
+                    vm.persist("subs", it)
+                }
+            }
+            if (vm.subs || vm.format == Fmt.SUBS) {
+                SectionTitle("لغة الترجمة")
+                ChipsRow {
+                    listOf("ar" to "العربية", "en" to "English", "ar,en" to "الاتنين").forEach { (code, label) ->
+                        FilterChip(
+                            selected = vm.subLang == code,
+                            onClick = {
+                                vm.subLang = code
+                                vm.persist("subLang", code)
+                            },
+                            enabled = !vm.busy,
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                if (vm.format == Fmt.MP4 && vm.subs) {
+                    SwitchRow(
+                        title = "دمج الترجمة جوه الفيديو",
+                        sub = "لو قفلتها هتتحفظ كملف SRT مستقل",
+                        checked = vm.subEmbed,
+                        enabled = !vm.busy
+                    ) {
+                        vm.subEmbed = it
+                        vm.persist("subEmbed", it)
+                    }
+                }
+            }
+
+            // القص
+            if (vm.format != Fmt.SUBS) {
+                SwitchRow(
+                    title = "قص جزء من الفيديو",
+                    sub = "فيديو واحد بس، وبيحمّل الجزء ده بس",
+                    checked = vm.clipEnabled,
+                    enabled = !vm.busy
+                ) { vm.clipEnabled = it }
+                if (vm.clipEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = vm.clipFrom,
+                            onValueChange = { vm.clipFrom = it },
+                            label = { Text("من (مثلاً 1:30)") },
+                            singleLine = true,
+                            enabled = !vm.busy,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = vm.clipTo,
+                            onValueChange = { vm.clipTo = it },
+                            label = { Text("إلى (فاضي = للآخر)") },
+                            singleLine = true,
+                            enabled = !vm.busy,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            SwitchRow(
+                title = "قائمة تشغيل كاملة",
+                sub = "لو اللينك لقائمة، بيحمّل أول 100 فيديو",
+                checked = vm.playlist,
+                enabled = !vm.busy
+            ) { vm.playlist = it }
+            if (vm.format.isAudio) {
+                SwitchRow(
+                    title = "تضمين الغلاف والبيانات",
+                    sub = "صورة الفيديو واسم القناة جوه الملف الصوتي",
+                    checked = vm.embed,
+                    enabled = !vm.busy
+                ) {
+                    vm.embed = it
+                    vm.persist("embed", it)
+                }
+            }
+            if (vm.format != Fmt.SUBS) {
+                SwitchRow(
+                    title = "شيل إعلانات الفيديو (SponsorBlock)",
+                    sub = "يوتيوب بس، وبيعيد معالجة الملف فبياخد وقت أكتر",
+                    checked = vm.sponsorBlock,
+                    enabled = !vm.busy
+                ) {
+                    vm.sponsorBlock = it
+                    vm.persist("sb", it)
+                }
+            }
+        }
+    }
+}
+
+// ================= السجل =================
 
 @Composable
 fun HistoryScreen(vm: MainViewModel) {
@@ -421,11 +602,7 @@ fun HistoryScreen(vm: MainViewModel) {
                             overflow = TextOverflow.Ellipsis,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            fmtDate(item.time),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Hint(fmtDate(item.time))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { openItem(ctx, item) }) { Text("فتح") }
                             TextButton(onClick = { shareItem(ctx, item) }) { Text("مشاركة") }
@@ -438,8 +615,11 @@ fun HistoryScreen(vm: MainViewModel) {
     }
 }
 
+// ================= الإعدادات =================
+
 @Composable
-fun SettingsScreen(vm: MainViewModel) {
+fun SettingsScreen(vm: MainViewModel, onPickCookies: () -> Unit, onPickFolder: () -> Unit) {
+    val ctx = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -453,24 +633,27 @@ fun SettingsScreen(vm: MainViewModel) {
             fontWeight = FontWeight.Bold
         )
 
+        // المحرك
         Card(shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle("محرك التحميل (yt-dlp)")
-                Text(
-                    "الإصدار: " + vm.engineVersion.ifBlank { "—" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Hint("الإصدار: " + vm.engineVersion.ifBlank { "—" })
                 SwitchRow(
                     title = "تحديث تلقائي",
-                    sub = "يشيّك على تحديث كل 12 ساعة عند فتح التطبيق",
+                    sub = "يتحقق كل 12 ساعة عند فتح التطبيق",
                     checked = vm.autoUpdate
-                ) { vm.setAutoUpdate(it) }
+                ) {
+                    vm.autoUpdate = it
+                    vm.persist("auto", it)
+                }
                 SwitchRow(
                     title = "قناة Nightly (الأحدث)",
                     sub = "أسرع في مواكبة تغييرات يوتيوب، وممكن تكون أقل استقراراً",
                     checked = vm.nightly
-                ) { vm.setNightly(it) }
+                ) {
+                    vm.nightly = it
+                    vm.persist("nightly", it)
+                }
                 Button(
                     onClick = { vm.updateEngineNow() },
                     enabled = vm.ready && !vm.busy,
@@ -483,20 +666,98 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
+        // إعدادات التحميل
+        Card(shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionTitle("إعدادات التحميل")
+                SwitchRow(
+                    title = "واي فاي بس",
+                    sub = "ميحملش لو مش متصل بواي فاي (لحفظ باقة النت)",
+                    checked = vm.wifiOnly
+                ) {
+                    vm.wifiOnly = it
+                    vm.persist("wifi", it)
+                }
+                SwitchRow(
+                    title = "تحميل أسرع (aria2c)",
+                    sub = "بيقسم التحميل على أكتر من اتصال. لو حصلت مشاكل اقفله",
+                    checked = vm.fastDownload
+                ) {
+                    vm.fastDownload = it
+                    vm.persist("fast", it)
+                }
+
+                SectionTitle("شكل اسم الملف")
+                ChipsRow {
+                    listOf(0 to "العنوان", 1 to "القناة - العنوان", 2 to "العنوان [ID]").forEach { (n, label) ->
+                        FilterChip(
+                            selected = vm.nameStyle == n,
+                            onClick = {
+                                vm.nameStyle = n
+                                vm.persist("nameStyle", n)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                SectionTitle("مكان الحفظ")
+                if (vm.saveTree.isEmpty()) {
+                    OutlinedTextField(
+                        value = vm.folderName,
+                        onValueChange = {
+                            vm.folderName = it
+                            vm.persist("folder", it)
+                        },
+                        label = { Text("اسم المجلد داخل Downloads") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Hint("مجلد مخصص اخترته من الجهاز")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = onPickFolder) { Text("اختيار مجلد") }
+                    if (vm.saveTree.isNotEmpty()) {
+                        OutlinedButton(onClick = { vm.clearTree() }) { Text("الرجوع لـ Downloads") }
+                    }
+                }
+            }
+        }
+
+        // الكوكيز
+        Card(shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("ملف الكوكيز")
+                Hint("للفيديوهات اللي محتاجة تسجيل دخول أو مقيّدة بالعمر. صدّر ملف cookies.txt (صيغة Netscape) من متصفحك واستورده هنا.")
+                Text(if (vm.hasCookies) "ملف الكوكيز موجود ✅" else "مفيش ملف كوكيز")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = onPickCookies) { Text("استيراد ملف") }
+                    if (vm.hasCookies) {
+                        OutlinedButton(onClick = { vm.removeCookies() }) { Text("مسح") }
+                    }
+                }
+            }
+        }
+
+        // تحديث التطبيق
+        Card(shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("تحديث التطبيق")
+                Hint("رقم النسخة الحالية: " + vm.appVersion())
+                Button(onClick = { vm.checkAppUpdate(false) }) { Text("فحص وجود نسخة جديدة") }
+                if (vm.updateStatus.isNotEmpty()) Text(vm.updateStatus)
+                if (vm.updateUrl.isNotEmpty()) {
+                    FilledTonalButton(onClick = { openUrl(ctx, vm.updateUrl) }) { Text("فتح صفحة التحميل") }
+                }
+            }
+        }
+
         Card(shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle("معلومات")
-                Text("الملفات بتتحفظ في: Downloads/VideoDownloader")
-                Text(
-                    "لو التحميل فشل، جرّب تحدّث المحرك الأول. يوتيوب بيغيّر حاجات كتير.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    "للاستخدام الشخصي فقط، وللمحتوى المسموح بتحميله.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Hint("لو التحميل فشل، جرّب تحدّث المحرك الأول. يوتيوب بيغيّر حاجات كتير.")
+                Hint("للاستخدام الشخصي فقط، وللمحتوى المسموح بتحميله.")
             }
         }
     }
@@ -504,6 +765,14 @@ fun SettingsScreen(vm: MainViewModel) {
 
 private fun fmtDate(t: Long): String =
     java.text.SimpleDateFormat("d/M  HH:mm", java.util.Locale.US).format(java.util.Date(t))
+
+private fun openUrl(ctx: Context, url: String) {
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: ActivityNotFoundException) {
+        // ignore
+    }
+}
 
 private fun openItem(ctx: Context, item: HistoryItem) {
     try {
